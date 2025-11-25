@@ -300,6 +300,7 @@ A: Web Workers can't access WebAssembly/WebR compute. They're for UI only.
 
 ## See Also
 
+- [How Async Dashboard Uses Crew and Targets](How-Async-Dashboard-Uses-Crew-and-Targets) - Code examples and implementation details
 - [Async Dashboard Documentation](https://johngavin.github.io/randomwalk/articles/dashboard_async/)
 - [crew package](https://wlandau.github.io/crew/)
 - [WebAssembly threads proposal](https://github.com/WebAssembly/threads)

@@ -6,6 +6,7 @@ Welcome to the randomwalk package wiki! This wiki contains guides, tutorials, an
 
 ### Development Environment
 
+- **[Troubleshooting FAQ](Troubleshooting-FAQ)** - Quick answers to the most common issues ⚡ **NEW**
 - **[Troubleshooting Nix Environment](Troubleshooting-Nix-Environment)** - Solutions for nix environment degradation during long sessions
 - **[GitHub Actions and Cachix Optimization](GitHub-Actions-and-Cachix-Optimization)** - Complete guide to caching layers, performance optimization, and troubleshooting ⚡ **NEW**
 - **[Working with Claude Across Sessions](Working-with-Claude-Across-Sessions)** - How to preserve context when working with Claude Code
@@ -58,6 +59,7 @@ Found an error or want to improve the documentation?
 ```
 Home (you are here)
 ├── Development Environment
+│   ├── Troubleshooting FAQ ⚡ NEW
 │   ├── Troubleshooting Nix Environment
 │   ├── GitHub Actions and Cachix Optimization ⚡ NEW
 │   ├── Working with Claude Across Sessions

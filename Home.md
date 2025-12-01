@@ -7,6 +7,7 @@ Welcome to the randomwalk package wiki! This wiki contains guides, tutorials, an
 ### Development Environment
 
 - **[Troubleshooting Nix Environment](Troubleshooting-Nix-Environment)** - Solutions for nix environment degradation during long sessions
+- **[GitHub Actions and Cachix Optimization](GitHub-Actions-and-Cachix-Optimization)** - Complete guide to caching layers, performance optimization, and troubleshooting ⚡ **NEW**
 - **[Working with Claude Across Sessions](Working-with-Claude-Across-Sessions)** - How to preserve context when working with Claude Code
 - **[Using Gemini CLI for Large Codebases](Using-Gemini-CLI-for-Large-Codebases)** - Leverage Gemini's large context window for codebase analysis
 
@@ -58,6 +59,7 @@ Found an error or want to improve the documentation?
 Home (you are here)
 ├── Development Environment
 │   ├── Troubleshooting Nix Environment
+│   ├── GitHub Actions and Cachix Optimization ⚡ NEW
 │   ├── Working with Claude Across Sessions
 │   └── Using Gemini CLI for Large Codebases
 └── Deployment
@@ -73,5 +75,5 @@ Home (you are here)
 
 ---
 
-**Last updated**: November 2024
+**Last updated**: December 2024
 **Maintainer**: John Gavin

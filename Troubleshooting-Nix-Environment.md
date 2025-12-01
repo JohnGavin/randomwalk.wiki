@@ -241,8 +241,64 @@ echo "PATH: $PATH" >> ~/.nix-session.log
 
 **This is not a nix bug** - it's expected behavior when GC runs during a session. The solution is proper environment management tooling.
 
+## Cache-Related Issues
+
+See **[GitHub Actions and Cachix Optimization](GitHub-Actions-and-Cachix-Optimization)** for complete caching documentation.
+
+### Quick Fixes for Common Cache Problems
+
+#### Issue: "Nix store path not found"
+
+**Symptom:**
+```bash
+error: path '/nix/store/xxx-r-randomwalk' does not exist
+```
+
+**Quick Fix:**
+```bash
+# Rebuild package
+nix-build package.nix
+
+# If still fails, clean and rebuild
+nix-collect-garbage
+nix-build package.nix
+```
+
+#### Issue: Slow builds despite caching
+
+**Check if Magic Nix Cache is working:**
+```bash
+# In GitHub Actions logs, look for:
+Run DeterminateSystems/magic-nix-cache-action@main
+Magic Nix Cache enabled  # ← Should see this
+```
+
+**Local fix:**
+```bash
+# Use cachix to pull packages
+cachix use rstats-on-nix
+cachix use johngavin
+
+# Then build
+nix-build package.nix
+```
+
+#### Issue: GitHub Actions cache full
+
+**Check cache usage:**
+```bash
+gh api repos/JohnGavin/randomwalk/actions/cache/usage \
+  --jq '.active_caches_size_in_bytes / 1024 / 1024 / 1024'
+# Output: ~9.8 GB (near 10GB limit)
+```
+
+**Fix:** GitHub auto-evicts old entries. Magic Nix Cache (PR #75) provides unlimited storage.
+
+---
+
 ## Related Resources
 
+- **[GitHub Actions and Cachix Optimization](GitHub-Actions-and-Cachix-Optimization)** - Complete caching guide (NEW)
 - **Direnv**: https://direnv.net/
 - **Nix Flakes**: https://nixos.wiki/wiki/Flakes
 - **rix Package**: https://docs.ropensci.org/rix/

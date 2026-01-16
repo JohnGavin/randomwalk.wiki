@@ -11,12 +11,13 @@
 ## Table of Contents
 
 1. [Overview](#overview)
-2. [Crew Integration](#crew-integration)
-3. [Targets Integration](#targets-integration)
-4. [Code Walkthrough](#code-walkthrough)
-5. [Worker Lifecycle](#worker-lifecycle)
-6. [Data Flow](#data-flow)
-7. [Educational Examples](#educational-examples)
+2. [Understanding Workers: Sync vs Async Architecture](#understanding-workers-sync-vs-async-architecture) ⭐ NEW
+3. [Crew Integration](#crew-integration)
+4. [Targets Integration](#targets-integration)
+5. [Code Walkthrough](#code-walkthrough)
+6. [Worker Lifecycle](#worker-lifecycle)
+7. [Data Flow](#data-flow)
+8. [Educational Examples](#educational-examples)
 
 ---
 
@@ -43,6 +44,99 @@ While the current dashboard doesn't use targets explicitly (it's a Shiny app, no
 - Reproducibility
 
 **Together**: They enable scalable, reproducible, parallel workflows.
+
+---
+
+## Understanding Workers: Sync vs Async Architecture
+
+> **Key Insight**: The `workers` parameter controls more than just parallelism—it determines the entire code architecture.
+
+### The Three Modes
+
+| Mode | `workers` | Architecture | Execution | Code Path |
+|------|-----------|--------------|-----------|-----------|
+| **Sync** | `0` | Direct function calls | Sequential | `run_sync()` |
+| **Async (1 worker)** | `1` | Crew task queue | Sequential* | `run_async()` |
+| **Async (parallel)** | `2+` | Crew task queue | Parallel | `run_async()` |
+
+*\*With 1 worker, tasks execute sequentially but through the async infrastructure*
+
+### Fractal Similarity: workers=0 vs workers=1
+
+A fascinating property of the randomwalk simulation is that **workers=0 and workers=1 produce structurally similar results through completely different code paths**:
+
+```r
+# workers=0: True synchronous execution
+result_sync <- randomwalk::run_simulation(
+  grid_size = 100,
+  n_walkers = 6,
+  workers = 0  # No crew controller created
+)
+
+# workers=1: Async architecture, sequential execution
+result_async_1 <- randomwalk::run_simulation(
+  grid_size = 100,
+  n_walkers = 6,
+  workers = 1  # Creates crew controller with 1 worker
+)
+
+# Both produce similar fractal patterns!
+# But use completely different code paths.
+```
+
+### Why This Matters
+
+**Educational Value**: `workers=1` lets you learn the async architecture without parallelism complexity:
+
+```
+Sync (workers=0):
+┌──────────────────────────────────────────────────┐
+│ for each walker:                                 │
+│   result <- simulate_walker(walker_id, grid)     │
+│   # Direct function call, no task queue          │
+└──────────────────────────────────────────────────┘
+
+Async (workers=1):
+┌──────────────────────────────────────────────────┐
+│ controller <- crew_controller_local(workers = 1) │
+│ controller$start()                               │
+│                                                  │
+│ for each walker:                                 │
+│   controller$push(command = simulate_walker(...))│
+│   # Task queued, executed by single worker       │
+│                                                  │
+│ controller$wait(mode = 'all')                    │
+│ results <- controller$pop()                      │
+│ controller$terminate()                           │
+└──────────────────────────────────────────────────┘
+```
+
+### Comparison Table
+
+| Aspect | workers=0 (Sync) | workers=1 (Async) | workers=2+ (Parallel) |
+|--------|------------------|-------------------|----------------------|
+| **Architecture** | Direct function calls | Task queue + worker | Task queue + workers |
+| **Overhead** | Minimal | Crew controller + serialization | Same as workers=1 |
+| **Execution** | Sequential | Sequential (1 worker) | Parallel |
+| **Pattern** | Simple loop | Push/wait/pop | Push/wait/pop |
+| **Grid Updates** | Immediate (shared) | After completion (snapshot) | After completion (snapshot) |
+| **Use Case** | Production baseline | Educational/testing | Performance |
+| **WebR Compatible** | ✅ Yes | ❌ No (needs crew) | ❌ No (needs crew) |
+
+### When to Use Each Mode
+
+- **`workers=0`**: WebR/Shinylive deployments, simple testing, baseline benchmarks
+- **`workers=1`**: Learning crew patterns, debugging async logic, testing task serialization
+- **`workers=2+`**: Production parallel processing, performance-critical workflows
+
+### The "Fractal" Insight
+
+The term "fractal similarity" refers to how both approaches produce **self-similar random walk patterns**—the statistical properties of the output are comparable even though:
+
+1. Sync mode updates the grid after each walker step
+2. Async mode (even with 1 worker) uses static grid snapshots
+
+This demonstrates that for many applications, the **async overhead is acceptable** and the **patterns remain valid** regardless of execution model.
 
 ---
 

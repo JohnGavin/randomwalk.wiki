@@ -12,6 +12,12 @@ Welcome to the randomwalk package wiki! This wiki contains guides, tutorials, an
 - **[Working with Claude Across Sessions](Working-with-Claude-Across-Sessions)** - How to preserve context when working with Claude Code
 - **[Using Gemini CLI for Large Codebases](Using-Gemini-CLI-for-Large-Codebases)** - Leverage Gemini's large context window for codebase analysis
 
+### Async & Parallel Processing
+
+- **[Async Dashboard Approaches](Async-Dashboard-Approaches)** - Comparison of crew-only vs nanonext broadcasting ⭐ **NEW**
+- **[How Async Dashboard Uses Crew and Targets](How-Async-Dashboard-Uses-Crew-and-Targets)** - Deep dive into crew patterns and parallel execution
+- **[WebR Performance and Single-Thread Limitation](WebR-Performance-and-Single-Thread-Limitation)** - Browser constraints for WebR/Shinylive
+
 ### Deployment
 
 - **[Deploying Shinylive Dashboards](Deploying-Shinylive-Dashboards)** - Complete guide to deploying Shinylive dashboards to GitHub Pages, including common issues and solutions
@@ -59,11 +65,15 @@ Found an error or want to improve the documentation?
 ```
 Home (you are here)
 ├── Development Environment
-│   ├── Troubleshooting FAQ ⚡ NEW
+│   ├── Troubleshooting FAQ
 │   ├── Troubleshooting Nix Environment
-│   ├── GitHub Actions and Cachix Optimization ⚡ NEW
+│   ├── GitHub Actions and Cachix Optimization
 │   ├── Working with Claude Across Sessions
 │   └── Using Gemini CLI for Large Codebases
+├── Async & Parallel Processing ⭐ NEW
+│   ├── Async Dashboard Approaches ⭐ NEW
+│   ├── How Async Dashboard Uses Crew and Targets
+│   └── WebR Performance and Single-Thread Limitation
 └── Deployment
     └── Deploying Shinylive Dashboards
 ```

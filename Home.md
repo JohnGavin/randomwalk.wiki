@@ -14,7 +14,8 @@ Welcome to the randomwalk package wiki! This wiki contains guides, tutorials, an
 
 ### Async & Parallel Processing
 
-- **[Async Dashboard Approaches](Async-Dashboard-Approaches)** - Comparison of crew-only vs nanonext broadcasting ⭐ **NEW**
+- **[Async Dashboard Approaches](Async-Dashboard-Approaches)** - Comparison of crew-only vs nanonext broadcasting
+- **[Dynamic Grid Broadcasting Algorithm](Dynamic-Grid-Broadcasting-Algorithm)** - Technical deep dive into minimal broadcasting ⭐ **NEW**
 - **[How Async Dashboard Uses Crew and Targets](How-Async-Dashboard-Uses-Crew-and-Targets)** - Deep dive into crew patterns and parallel execution
 - **[WebR Performance and Single-Thread Limitation](WebR-Performance-and-Single-Thread-Limitation)** - Browser constraints for WebR/Shinylive
 
@@ -70,8 +71,9 @@ Home (you are here)
 │   ├── GitHub Actions and Cachix Optimization
 │   ├── Working with Claude Across Sessions
 │   └── Using Gemini CLI for Large Codebases
-├── Async & Parallel Processing ⭐ NEW
-│   ├── Async Dashboard Approaches ⭐ NEW
+├── Async & Parallel Processing
+│   ├── Async Dashboard Approaches
+│   ├── Dynamic Grid Broadcasting Algorithm ⭐ NEW
 │   ├── How Async Dashboard Uses Crew and Targets
 │   └── WebR Performance and Single-Thread Limitation
 └── Deployment

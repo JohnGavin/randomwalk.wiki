@@ -906,9 +906,11 @@ controller$terminate()
 ## References
 
 - **Repository**: https://github.com/JohnGavin/randomwalk
-- **Package**: `randomwalk` version `v1.0.1-async-dashboard-working`
 - **Key files**:
-  - `R/run_simulation.R` - Main entry point
-  - `R/run_async.R` - Crew implementation
-  - `R/run_sync.R` - Sequential implementation
-  - `inst/shiny/dashboard_async/app.R` - Dashboard integration
+  - `R/simulation.R` - All simulation code (sync, async, chunked modes)
+  - `R/walker.R` - Walker creation and movement
+  - `R/walker_dynamic.R` - Dynamic broadcasting walker (deprecated)
+  - `R/broadcasting.R` - Pub/sub socket functions (deprecated)
+  - `vignettes/articles/dashboard_comprehensive.qmd` - Main Shinylive dashboard
+
+**Note**: All simulation modes (`run_simulation()`, async variants, chunked mode) are in the single `R/simulation.R` file - there are no separate `run_async.R` or `run_sync.R` files.

@@ -31,7 +31,7 @@ For generic R package development, Nix environment, deployment, and troubleshoot
 
 ## Quick Links
 
-- **Live Dashboard**: https://johngavin.github.io/randomwalk/articles/dashboard_comprehensive/
+- **Live Dashboard**: https://johngavin.github.io/randomwalk/articles/dashboard_comprehensive.html
 - **GitHub Repository**: https://github.com/JohnGavin/randomwalk
 - **Package Documentation**: https://johngavin.github.io/randomwalk/
 - **Latest Release**: https://github.com/JohnGavin/randomwalk/releases/latest

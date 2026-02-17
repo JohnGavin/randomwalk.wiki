@@ -1,40 +1,63 @@
 # Async Dashboard Approaches
 
-**Comprehensive Guide**: Understanding the two async implementations in randomwalk
+**Comprehensive Guide**: Understanding the async implementations in randomwalk
 
 **Related Pages**:
 - [How Async Dashboard Uses Crew and Targets](How-Async-Dashboard-Uses-Crew-and-Targets) - Detailed crew patterns
-- [WebR Performance and Single-Thread Limitation](WebR-Performance-and-Single-Thread-Limitation) - Browser constraints
-- [Deploying Shinylive Dashboards](Deploying-Shinylive-Dashboards) - WebR deployment guide
+- [Dynamic Grid Broadcasting Algorithm](Dynamic-Grid-Broadcasting-Algorithm) - Technical deep dive
 
 ---
 
 ## Table of Contents
 
 1. [Overview](#overview)
-2. [Approach 1: Crew-Only Async (Static Snapshots)](#approach-1-crew-only-async-static-snapshots)
-3. [Approach 2: Nanonext Broadcasting (Dynamic Updates)](#approach-2-nanonext-broadcasting-dynamic-updates)
-4. [Comparison Table](#comparison-table)
-5. [Choosing the Right Approach](#choosing-the-right-approach)
-6. [Examples](#examples)
-7. [Performance Benchmarks](#performance-benchmarks)
+2. [Approach 1: Synchronous (workers=0)](#approach-1-synchronous-workers0)
+3. [Approach 2: Crew-Only Async (Static Snapshots)](#approach-2-crew-only-async-static-snapshots)
+4. [Approach 3: Chunked Mode (RECOMMENDED)](#approach-3-chunked-mode-recommended)
+5. [Approach 4: Nanonext Broadcasting (DEPRECATED)](#approach-4-nanonext-broadcasting-deprecated)
+6. [Comparison Table](#comparison-table)
+7. [Choosing the Right Approach](#choosing-the-right-approach)
+8. [Examples](#examples)
 
 ---
 
 ## Overview
 
-The randomwalk package provides **two distinct async implementations** for parallel simulation:
+The randomwalk package provides **multiple execution modes** for simulation:
 
-| Approach | Technology | Grid Updates | Use Case |
-|----------|------------|--------------|----------|
-| **Crew-Only** | crew workers | Static snapshots | Production, simplicity |
-| **Nanonext Broadcasting** | crew + nanonext pub/sub | Near real-time | Research, visualization |
-
-Both approaches parallelize walker execution but differ fundamentally in how they handle grid state synchronization.
+| Mode | `workers` | `sync_mode` | Grid Updates | Use Case |
+|------|-----------|-------------|--------------|----------|
+| **Synchronous** | 0 | n/a | After each walker | WebR/Shinylive, baseline |
+| **Static Async** | 1+ | "static" | None during sim | Production, simplicity |
+| **Chunked** | 1+ | "chunked" | Between batches | **RECOMMENDED** |
+| **Dynamic** | 1+ | "dynamic" | ⚠️ DEPRECATED | N/A |
 
 ---
 
-## Approach 1: Crew-Only Async (Static Snapshots)
+## Approach 1: Synchronous (workers=0)
+
+### How It Works
+
+All walkers execute sequentially in the main R process. Each walker sees the grid updated by all previous walkers.
+
+```r
+result <- randomwalk::run_simulation(
+  grid_size = 100,
+  n_walkers = 50,
+  workers = 0  # Synchronous mode
+)
+```
+
+### Key Characteristics
+
+- **WebR/Shinylive compatible**: Yes - runs entirely in browser
+- **Grid updates**: Real-time (each walker sees previous paths)
+- **Performance**: Sequential, but no overhead
+- **Use case**: Browser dashboards, baseline comparisons
+
+---
+
+## Approach 2: Crew-Only Async (Static Snapshots)
 
 ### How It Works
 
@@ -58,7 +81,6 @@ Main Process
 ### Code Example
 
 ```r
-# Using crew-only async (default behavior)
 result <- randomwalk::run_simulation(
   grid_size = 100,
   n_walkers = 50,
@@ -66,14 +88,6 @@ result <- randomwalk::run_simulation(
   sync_mode = "static"   # Default: static grid snapshots
 )
 ```
-
-### Key Characteristics
-
-- **Simplicity**: No inter-worker communication
-- **Determinism**: Results depend only on random seed + parameters
-- **Isolation**: Workers cannot interfere with each other
-- **Memory**: Each worker holds full grid copy
-- **No dependencies**: Only requires `crew` package
 
 ### When Walkers "See" Each Other's Paths
 
@@ -97,276 +111,172 @@ They **don't** - each walker operates on the initial grid state:
 
 - Walkers cannot react to each other's paths
 - Grid state is "stale" during execution
-- All path merging happens at the end
+- **Not WebR compatible** (crew requires multiple processes)
 
 ---
 
-## Approach 2: Nanonext Broadcasting (Dynamic Updates)
+## Approach 3: Chunked Mode (RECOMMENDED)
 
 ### How It Works
 
-Workers communicate black pixel updates in **near real-time** using nanonext publish/subscribe sockets:
+Processes walkers in **batches of 10**, with grid synchronization between batches:
 
 ```
-Main Process (Publisher)
-├─ Create empty grid
-├─ Initialize publisher socket (port 5555)
-├─ Start crew workers (each with subscriber socket)
-│
-│  Worker 1: Walker moves → Black pixel → BROADCAST → Continue
-│  Worker 2: Check updates → Apply to local grid → Walker moves → ...
-│
-├─ Workers pop pending messages before each step
-├─ Eventually consistent grid across all workers
-└─ Final aggregation (still needed for any missed updates)
-```
-
-### Architecture Diagram
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                      Main Process                            │
-│  ┌─────────────┐                                            │
-│  │  Publisher  │ ←── Aggregates all broadcasts              │
-│  │   Socket    │                                            │
-│  └──────┬──────┘                                            │
-│         │ tcp://*:5555                                      │
-└─────────┼───────────────────────────────────────────────────┘
-          │
-          │ pub/sub messages
-          │
-    ┌─────┴─────┬─────────────┬─────────────┐
-    ↓           ↓             ↓             ↓
-┌───────┐  ┌───────┐     ┌───────┐     ┌───────┐
-│Worker1│  │Worker2│     │Worker3│     │Worker4│
-│ Sub   │  │ Sub   │     │ Sub   │     │ Sub   │
-│Socket │  │Socket │     │Socket │     │Socket │
-└───────┘  └───────┘     └───────┘     └───────┘
-    │           │             │             │
-    ↓           ↓             ↓             ↓
-  Walker      Walker        Walker        Walker
-  moves       moves         moves         moves
-    │           │             │             │
-    └───────────┴─────────────┴─────────────┘
-                      │
-              Eventual Consistency
-              (all see ~same grid)
+Batch 1: Walkers 1-10 execute in parallel
+         ↓ Grid updated with all new black pixels
+Batch 2: Walkers 11-20 execute (see batch 1 results)
+         ↓ Grid updated
+Batch 3: ...
 ```
 
 ### Code Example
 
 ```r
-# Using nanonext broadcasting (experimental)
 result <- randomwalk::run_simulation(
   grid_size = 100,
   n_walkers = 50,
   workers = 4,
-  sync_mode = "dynamic"  # Enable broadcasting
+  sync_mode = "chunked"  # RECOMMENDED
 )
 ```
 
-### Broadcasting Functions
-
-```r
-# Initialize publisher (main process)
-pub_socket <- init_publisher_socket(port = 5555)
-
-# Initialize subscriber (each worker)
-sub_socket <- init_subscriber_socket(host = "localhost", port = 5555)
-
-# Broadcast black pixel (when walker creates one)
-broadcast_black_pixel(pub_socket, position = c(50, 50), walker_id = 1)
-
-# Update local grid (check for broadcasts before each step)
-local_grid <- update_grid_from_broadcasts(sub_socket, local_grid)
-
-# Cleanup
-close_sockets(pub_socket, sub_socket)
-```
-
-### Eventual Consistency Model
-
-Workers don't see updates **instantly** but **eventually**:
-
-```
-Time →
-
-Walker 1: Move → BLACK PIXEL → Broadcast ──────────────────→
-                              ↓
-Walker 2: ──────────────── Pop messages → See update → Move
-                              (slight delay)
-```
-
-**Acceptable lag**: For random walk simulation, slight delays don't affect statistical properties.
-
 ### Advantages
 
-- Walkers can "see" each other's paths (eventually)
-- More realistic multi-agent simulation
-- Minimal overhead (~12% in benchmarks)
-- Efficient: Only ~10-20 messages per simulation
+- **~3x more black pixels** than static mode (walkers see previous batches)
+- Better collision detection
+- No socket complexity
+- Good balance of parallelism and interaction
 
-### Limitations
+### Why Recommended
 
-- Requires `nanonext` package (system library dependency)
-- **Cannot work in WebR/Shinylive** (browser sandbox)
-- More complex debugging
-- Eventual consistency, not instant
+The chunked mode provides a good balance:
+- Walkers in later batches see earlier batches' paths
+- No complex socket management
+- Works reliably (no deprecated dependencies)
+
+---
+
+## Approach 4: Nanonext Broadcasting (DEPRECATED)
+
+> ⚠️ **DEPRECATED**: Both `sync_mode = "dynamic"` and `sync_mode = "mirai_dynamic"` are deprecated because nanonext sockets fail in crew/mirai subprocesses. Use `"chunked"` instead.
+
+### What It Was Designed For
+
+Workers would communicate black pixel updates in near real-time using nanonext publish/subscribe sockets.
+
+### Why It's Deprecated
+
+```r
+# From R/simulation.R:
+if (sync_mode %in% c("dynamic", "mirai_dynamic")) {
+  logger::log_warn("sync_mode is DEPRECATED: nanonext sockets fail in crew/mirai subprocesses")
+  logger::log_warn("Use sync_mode='chunked' for ~3x more black pixels (RECOMMENDED)")
+}
+```
+
+**Technical reason**: nanonext socket handles cannot be passed to crew/mirai subprocess contexts. The sockets become invalid in child processes.
+
+### Message Count (For Reference)
+
+When it worked, the message count was:
+- **O(N)** where N = walkers that create black pixels
+- NOT "10-20 messages" as previously documented
+- Each walker broadcasts at most ONCE (when it terminates adjacent to a black pixel)
 
 ---
 
 ## Comparison Table
 
-| Aspect | Crew-Only (Static) | Nanonext (Dynamic) |
-|--------|-------------------|-------------------|
-| **Mechanism** | Static grid snapshots | Pub/sub broadcasting |
-| **Inter-worker communication** | None | Near real-time |
-| **Grid consistency** | Stale until aggregation | Eventual consistency |
-| **Update frequency** | Once (at start) | Per black pixel created |
-| **Overhead** | Minimal | ~12% |
-| **Message count** | 0 | ~10-20 per simulation |
-| **Complexity** | Simple | Moderate |
-| **Dependencies** | `crew` | `crew` + `nanonext` |
-| **WebR compatible** | No (needs workers) | No (needs nanonext) |
-| **Shinylive compatible** | No | No |
-| **Reproducibility** | Deterministic | Timing-dependent |
-| **Use case** | Production | Research/visualization |
+| Aspect | Sync (workers=0) | Static | Chunked | Dynamic |
+|--------|------------------|--------|---------|---------|
+| **Status** | ✅ Active | ✅ Active | ✅ **RECOMMENDED** | ⚠️ DEPRECATED |
+| **WebR compatible** | ✅ Yes | ❌ No | ❌ No | ❌ No |
+| **Walker interaction** | Full | None | Between batches | N/A |
+| **Black pixels** | Baseline | Few | ~3x more | N/A |
+| **Overhead** | None | Minimal | Minimal | N/A |
+| **Dependencies** | None | crew | crew | crew + nanonext |
 
 ---
 
 ## Choosing the Right Approach
 
-### Use Crew-Only (Static) When:
-
-- **Production deployments**: Simpler, more predictable
-- **Reproducibility matters**: Deterministic with same seed
-- **No inter-walker interaction needed**: Independent walkers
-- **Minimal dependencies**: Only crew required
-- **Performance priority**: Lower overhead
-
-### Use Nanonext Broadcasting (Dynamic) When:
-
-- **Research/experimentation**: Exploring multi-agent behavior
-- **Visualization**: Want to see walkers "react" to each other
-- **Realistic simulation**: Walkers should avoid each other's paths
-- **Educational**: Demonstrating distributed systems patterns
-- **Performance acceptable**: ~12% overhead is okay
-
 ### Decision Flowchart
 
 ```
-Need parallel simulation?
+Running in WebR/Shinylive?
 │
-├─ No → Use workers=0 (sync)
+├─ Yes → Use workers=0 (sync) - ONLY option
 │
-└─ Yes → Do walkers need to see each other's paths?
+└─ No → Need parallel processing?
          │
-         ├─ No → Use Crew-Only (sync_mode="static")
+         ├─ No → Use workers=0 (sync)
          │
-         └─ Yes → Is nanonext available?
+         └─ Yes → Do walkers need to see each other?
                   │
-                  ├─ No → Use Crew-Only (accept limitation)
+                  ├─ No → Use sync_mode="static"
                   │
-                  └─ Yes → Is ~12% overhead acceptable?
-                           │
-                           ├─ No → Use Crew-Only
-                           │
-                           └─ Yes → Use Nanonext Broadcasting
+                  └─ Yes → Use sync_mode="chunked" (RECOMMENDED)
 ```
+
+### Quick Reference
+
+| Scenario | Recommended |
+|----------|-------------|
+| Browser dashboard (WebR/Shinylive) | `workers = 0` |
+| Production batch processing | `workers = 4, sync_mode = "static"` |
+| Interactive exploration | `workers = 4, sync_mode = "chunked"` |
+| Maximum walker interaction | `workers = 0` (sync sees all updates) |
 
 ---
 
 ## Examples
 
-### Example 1: Production Batch Processing
+### Example 1: WebR/Shinylive Dashboard
 
 ```r
-# Crew-only for production: simple and deterministic
-library(targets)
-library(randomwalk)
-
-# _targets.R
-list(
-  tar_target(
-    simulations,
-    run_simulation(
-      grid_size = grid_sizes,
-      n_walkers = 100,
-      workers = 4,
-      sync_mode = "static"  # Crew-only
-    ),
-    pattern = map(grid_sizes)
-  )
+# Sync mode - works in browser
+result <- randomwalk::run_simulation(
+  grid_size = 100,
+  n_walkers = 50,
+  workers = 0  # Required for WebR
 )
 ```
 
-### Example 2: Interactive Research
+### Example 2: Production Batch Processing
 
 ```r
-# Nanonext for research: see walkers interact
-result <- run_simulation(
-  grid_size = 200,
-  n_walkers = 20,
+# Static async - fast, predictable
+result <- randomwalk::run_simulation(
+  grid_size = 100,
+  n_walkers = 100,
   workers = 4,
-  sync_mode = "dynamic",  # Broadcasting enabled
-  max_steps = 50000
+  sync_mode = "static"
 )
-
-# Visualize how walkers avoided each other
-plot_walker_paths(result, show_interactions = TRUE)
 ```
 
-### Example 3: Benchmarking Both Approaches
+### Example 3: Interactive Research (RECOMMENDED)
 
 ```r
-# Compare performance
-library(bench)
-
-benchmark_results <- bench::mark(
-  static = run_simulation(100, 50, workers = 4, sync_mode = "static"),
-  dynamic = run_simulation(100, 50, workers = 4, sync_mode = "dynamic"),
-  iterations = 10
+# Chunked mode - best balance
+result <- randomwalk::run_simulation(
+  grid_size = 200,
+  n_walkers = 50,
+  workers = 4,
+  sync_mode = "chunked"  # Walkers see previous batches
 )
-
-print(benchmark_results)
 ```
-
----
-
-## Performance Benchmarks
-
-### Overhead Comparison
-
-| Grid Size | Walkers | Static (ms) | Dynamic (ms) | Overhead |
-|-----------|---------|-------------|--------------|----------|
-| 50×50 | 10 | 150 | 168 | 12% |
-| 100×100 | 25 | 450 | 504 | 12% |
-| 200×200 | 50 | 1200 | 1344 | 12% |
-
-### Message Volume
-
-| Walkers | Avg Messages | Bytes/Message | Total Traffic |
-|---------|--------------|---------------|---------------|
-| 10 | 8 | ~100 | ~800 bytes |
-| 25 | 15 | ~100 | ~1.5 KB |
-| 50 | 22 | ~100 | ~2.2 KB |
-
-*Note: Messages only sent when creating NEW black pixels. Walkers that hit existing black pixels or boundaries don't broadcast.*
 
 ---
 
 ## See Also
 
 - **[How Async Dashboard Uses Crew and Targets](How-Async-Dashboard-Uses-Crew-and-Targets)** - Deep dive into crew patterns
-- **[Understanding Workers: Sync vs Async](How-Async-Dashboard-Uses-Crew-and-Targets#understanding-workers-sync-vs-async-architecture)** - workers=0/1/2+ explained
-- **[WebR Performance](WebR-Performance-and-Single-Thread-Limitation)** - Browser limitations
-- **[Deploying Shinylive Dashboards](Deploying-Shinylive-Dashboards)** - WebR deployment
+- **[Dynamic Grid Broadcasting Algorithm](Dynamic-Grid-Broadcasting-Algorithm)** - Technical details (for reference)
 
 ---
 
 ## References
 
-- **nanonext package**: https://shikokuchuo.net/nanonext/
 - **crew package**: https://wlandau.github.io/crew/
-- **NNG (Nanomsg Next Generation)**: https://nng.nanomsg.org/
-- **Pub/Sub pattern**: https://en.wikipedia.org/wiki/Publish%E2%80%93subscribe_pattern
+- **targets package**: https://docs.ropensci.org/targets/
+- **randomwalk source**: `R/simulation.R`

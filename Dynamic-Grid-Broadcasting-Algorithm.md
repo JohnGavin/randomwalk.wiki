@@ -1,6 +1,6 @@
 # Dynamic Grid Broadcasting Algorithm
 
-**Technical Deep Dive**: The minimal broadcasting algorithm for near real-time grid synchronization
+**Technical Deep Dive**: The minimal broadcasting algorithm for grid synchronization
 
 **Related Pages**:
 - [Async Dashboard Approaches](Async-Dashboard-Approaches) - High-level comparison
@@ -17,8 +17,8 @@
 5. [Implementation Details](#implementation-details)
 6. [Performance Characteristics](#performance-characteristics)
 7. [Pub/Sub Architecture](#pubsub-architecture)
-8. [Use Cases and Limitations](#use-cases-and-limitations)
-9. [Future Phases](#future-phases)
+8. [Implementation Status](#implementation-status)
+9. [Use Cases and Limitations](#use-cases-and-limitations)
 
 ---
 
@@ -34,15 +34,7 @@ In parallel random walk simulation, multiple walkers execute simultaneously acro
 |----------|--------------|------------------|
 | **Static Snapshots** | None during simulation | Walkers are blind to each other |
 | **Full Synchronization** | After every step | Perfect awareness, but O(n²) overhead |
-| **Dynamic Broadcasting** | On new black pixels | Eventual awareness, minimal overhead |
-
-### Why Not Full Synchronization?
-
-With `n` walkers taking `s` steps each:
-- **Full sync messages**: `n × s × (n-1)` ≈ O(n²s)
-- Example: 50 walkers × 1000 steps = **49,950,000 messages**
-
-This is clearly impractical.
+| **Dynamic Broadcasting** | On new black pixels | Eventual awareness, O(n) overhead |
 
 ---
 
@@ -50,46 +42,83 @@ This is clearly impractical.
 
 ### Core Insight
 
-**Not every step needs broadcasting**. Only broadcast when a walker **creates a new black pixel**.
+**Not every step needs broadcasting**. Only broadcast when a walker **creates a new black pixel** by terminating adjacent to an existing one.
 
-### When to Broadcast
+### The Termination Rule (CRITICAL)
 
-A walker only broadcasts when:
-1. It moves to a **white pixel** (not already black)
-2. It successfully turns that pixel black
+A walker on a **white pixel** checks its neighbors each step:
+1. **If any neighbor is black** → Walker STOPS, current position becomes black, broadcast occurs
+2. **If no black neighbors** → Walker moves to a random neighbor
 
-### When NOT to Broadcast
+**Key point**: A walker can NEVER "step onto" an existing black pixel. It terminates when *adjacent* to one, before it could move onto one.
 
-Skip broadcasting when:
-- Walker hits **max_steps** limit
-- Walker hits **boundary** (terminate/wrap modes)
-- Walker **started on black** pixel
-- Walker steps on **existing black** pixel
+### When Broadcasts Occur
 
-### Result
+A broadcast happens ONLY when:
+1. Walker is on a **white pixel**
+2. Walker detects a **black neighbor**
+3. Walker's **current position** turns black (termination)
 
-Instead of ~10,000,000 messages, we send **~10-20 messages** per simulation!
+### When NO Broadcast Occurs
+
+- Walker hits **max_steps** limit (no black pixel created)
+- Walker hits **boundary** (walker leaves grid, no black pixel)
+- Walker **started on black** pixel (pixel was already black)
 
 ---
 
 ## Key Innovation: Minimal Broadcasting
 
-### The Algorithm (Pseudocode)
+### Message Count Analysis
+
+For a simulation with `N` walkers:
+
+| Termination Reason | Creates Black Pixel? | Broadcast? |
+|--------------------|---------------------|------------|
+| Black neighbor detected | YES | YES |
+| Hit boundary | NO | NO |
+| Max steps reached | NO | NO |
+| Started on black | NO | NO |
+
+**Total broadcasts = walkers that create black pixels**
+
+This is O(N), where N = total walkers. The number depends on:
+- Grid density (more black pixels → more terminations near them)
+- Grid size (larger grid → more boundary exits)
+- Boundary mode (wrap vs terminate)
+
+### Timing Characteristic (IMPORTANT)
+
+Broadcasts are **sequential, not simultaneous**:
+- Each walker terminates independently at different times
+- At most `#workers` could theoretically broadcast simultaneously
+- In practice, simultaneous termination is rare
+- There are rarely 2+ broadcasts happening at exactly the same moment
+
+---
+
+## The Correct Algorithm (Pseudocode)
 
 ```
 function walker_step(walker, local_grid):
     current_pos = walker.position
-    next_pos = choose_random_neighbor(current_pos)
+
+    # STEP 1: Check neighbors for black pixels
+    neighbors = get_neighbors(current_pos)
+
+    for neighbor in neighbors:
+        if local_grid[neighbor] == BLACK:
+            # FOUND BLACK NEIGHBOR!
+            # Current position becomes black (NOT next position)
+            local_grid[current_pos] = BLACK
+            BROADCAST(position=current_pos, walker_id=walker.id)
+            return END_STATE.BLACK_NEIGHBOR
+
+    # STEP 2: No black neighbors - move to random neighbor
+    next_pos = random_choice(neighbors)
 
     if is_out_of_bounds(next_pos):
-        return END_STATE.BOUNDARY
-
-    if local_grid[next_pos] == BLACK:
-        return END_STATE.HIT_BLACK  # No broadcast needed
-
-    # This is the key moment: NEW black pixel created
-    local_grid[next_pos] = BLACK
-    BROADCAST(position=next_pos, walker_id=walker.id)  # <-- Only here!
+        return END_STATE.BOUNDARY  # No broadcast
 
     walker.position = next_pos
     return CONTINUE
@@ -100,20 +129,7 @@ function walker_step(walker, local_grid):
 1. **Black pixels are permanent**: Once black, always black
 2. **Broadcasts are idempotent**: Receiving "pixel X is black" twice is harmless
 3. **Order doesn't matter**: Any broadcast order produces valid state
-4. **Missing broadcasts are recoverable**: Final aggregation catches any missed updates
-
-### Message Count Analysis
-
-For typical simulation (grid=100, walkers=50, max_steps=10000):
-
-| Event | Frequency | Broadcasts |
-|-------|-----------|------------|
-| New black pixel | ~10-20 | 10-20 |
-| Hit existing black | ~100-200 | 0 |
-| Hit boundary | ~30-40 | 0 |
-| Max steps reached | ~10-20 | 0 |
-
-**Total broadcasts: ~10-20** (vs. ~500,000 potential events)
+4. **Walker cannot step onto black**: It terminates when adjacent
 
 ---
 
@@ -128,26 +144,17 @@ Workers don't see updates instantly but **eventually** reach consistent state.
 ```
 Time →
 ─────────────────────────────────────────────────────────────
-Walker 1: Move → Create BLACK at (50,50) → Broadcast ────────→
-                                            │
-                                            │ Network delay
-                                            │ (~1-10ms)
-                                            ↓
+Walker 1: Check neighbors → BLACK found! → Broadcast (50,50) ──→
+                                                │
+                                                │ Network delay
+                                                │ (~1-10ms)
+                                                ↓
 Walker 2: ──────────────────────── Pop msg → Update grid ────→
-                                            │
-                                            ↓
+                                                │
+                                                ↓
                                     Now sees (50,50) as BLACK
 ─────────────────────────────────────────────────────────────
 ```
-
-### Acceptable Lag
-
-For random walk simulation, brief inconsistency is acceptable because:
-
-1. **Statistical properties preserved**: Path distributions remain valid
-2. **Self-correction**: Even if walker 2 briefly misses update, final grid is correct
-3. **Rare conflicts**: Walkers rarely target same pixel simultaneously
-4. **No critical ordering**: Unlike databases, pixel order doesn't matter
 
 ### Consistency Guarantees
 
@@ -166,34 +173,13 @@ For random walk simulation, brief inconsistency is acceptable because:
 
 Located in `R/broadcasting.R`:
 
-#### 1. Publisher Socket (Main Process)
-
-```r
-init_publisher_socket <- function(port = 5555) {
-  pub_socket <- nanonext::socket("pub")
-  nanonext::listen(pub_socket, sprintf("tcp://*:%d", port))
-  return(pub_socket)
-}
-```
-
-#### 2. Subscriber Socket (Each Worker)
-
-```r
-init_subscriber_socket <- function(host = "localhost", port = 5555) {
-  sub_socket <- nanonext::socket("sub")
-  nanonext::dial(sub_socket, sprintf("tcp://%s:%d", host, port))
-  nanonext::subscribe(sub_socket, "")  # Subscribe to all
-  return(sub_socket)
-}
-```
-
-#### 3. Broadcast Black Pixel
+#### 1. Broadcast Black Pixel
 
 ```r
 broadcast_black_pixel <- function(pub_socket, position, walker_id) {
   message_data <- list(
     type = "black_pixel",
-    position = position,
+    position = position,  # CURRENT position where walker terminated
     walker_id = walker_id,
     timestamp = Sys.time()
   )
@@ -201,175 +187,52 @@ broadcast_black_pixel <- function(pub_socket, position, walker_id) {
 }
 ```
 
-#### 4. Update Grid from Broadcasts
+#### 2. Update Grid from Broadcasts
 
 ```r
 update_grid_from_broadcasts <- function(sub_socket, local_grid) {
   repeat {
-    # Non-blocking receive
     msg <- nanonext::recv(sub_socket, mode = "raw", block = FALSE)
-
     if (is.null(msg)) break  # No more messages
 
     update <- unserialize(msg)
     if (update$type == "black_pixel") {
       pos <- update$position
-      local_grid[pos[1], pos[2]] <- "black"
+      local_grid[pos[1], pos[2]] <- 1  # Mark as black
     }
   }
   return(local_grid)
 }
 ```
 
-### Walker Integration Point
+### Walker Integration
 
-In `R/walker_dynamic.R`, broadcasting is integrated at step level:
+In `R/walker_dynamic.R`, the core loop (`simulate_walker_dynamic`):
 
 ```r
-walker_step_dynamic <- function(walker, local_grid, sub_socket, pub_socket) {
-  # FIRST: Pop any pending updates from other workers
-  local_grid <- update_grid_from_broadcasts(sub_socket, local_grid)
+# STEP 1: Pop ALL broadcast messages, update local grid
+local_grid <- update_grid_from_broadcasts(sub_socket, local_grid)
 
-  # Normal walker logic...
-  next_pos <- choose_next_position(walker, local_grid)
+# STEP 2: Check neighbors for black pixels
+has_black_neighbor <- any(sapply(neighbors, function(pos) {
+  local_grid[pos[1], pos[2]] == 1
+}))
 
-  # If creating new black pixel, broadcast it
-  if (local_grid[next_pos] != "black") {
-    local_grid[next_pos] <- "black"
-    broadcast_black_pixel(pub_socket, next_pos, walker$id)
-  }
-
-  # Update walker state...
-  return(list(walker = walker, grid = local_grid))
+if (has_black_neighbor) {
+  # Walker STOPS - CURRENT position becomes BLACK
+  local_grid[position[1], position[2]] <- 1
+  broadcast_black_pixel(pub_socket, position, walker_id)
+  return(list(status = "black_neighbor_detected", ...))
 }
+
+# STEP 3: No black neighbors - move
+next_position <- choose_next_position(position, local_grid, neighborhood)
+position <- next_position
 ```
 
 ---
 
-## Performance Characteristics
-
-### Overhead Measurement
-
-Benchmark comparing static vs dynamic modes:
-
-```r
-bench::mark(
-  static = run_simulation(100, 50, workers=4, sync_mode="static"),
-  dynamic = run_simulation(100, 50, workers=4, sync_mode="dynamic"),
-  iterations = 20
-)
-```
-
-### Results
-
-| Metric | Static | Dynamic | Overhead |
-|--------|--------|---------|----------|
-| Median time | 450ms | 504ms | +12% |
-| Memory | 15MB | 17MB | +13% |
-| Messages | 0 | ~15 | n/a |
-
-### Scaling Behavior
-
-| Grid Size | Walkers | Messages | Overhead |
-|-----------|---------|----------|----------|
-| 50×50 | 10 | ~8 | 10% |
-| 100×100 | 25 | ~15 | 11% |
-| 200×200 | 50 | ~22 | 12% |
-| 500×500 | 100 | ~35 | 13% |
-
-**Key insight**: Overhead is relatively constant (~12%) regardless of scale, because message count grows slowly (logarithmic with walker count).
-
----
-
-## Pub/Sub Architecture
-
-### Network Topology
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    MAIN PROCESS                              │
-│                                                              │
-│    ┌──────────────────────────────────────────────────┐     │
-│    │              Publisher Socket                     │     │
-│    │              tcp://*:5555                         │     │
-│    │                                                   │     │
-│    │   ┌─────────┐  ┌─────────┐  ┌─────────┐         │     │
-│    │   │ Walker1 │  │ Walker2 │  │ Walker3 │  ...    │     │
-│    │   │ results │  │ results │  │ results │         │     │
-│    │   └─────────┘  └─────────┘  └─────────┘         │     │
-│    └────────────────────┬───────────────────────────────┘     │
-│                         │                                     │
-└─────────────────────────┼─────────────────────────────────────┘
-                          │
-          ┌───────────────┼───────────────┐
-          │               │               │
-          ↓               ↓               ↓
-    ┌──────────┐   ┌──────────┐   ┌──────────┐
-    │ Worker 1 │   │ Worker 2 │   │ Worker 3 │
-    │          │   │          │   │          │
-    │ Sub Sock │   │ Sub Sock │   │ Sub Sock │
-    │ :5555    │   │ :5555    │   │ :5555    │
-    └──────────┘   └──────────┘   └──────────┘
-```
-
-### Message Flow
-
-1. Worker 1 creates black pixel at (50, 50)
-2. Worker 1 calls `broadcast_black_pixel(pub, c(50,50), 1)`
-3. nanonext serializes and sends to port 5555
-4. Publisher socket fans out to all subscribers
-5. Workers 2, 3, ... receive message in their queues
-6. Each worker calls `update_grid_from_broadcasts()` before next step
-7. All workers eventually see (50, 50) as black
-
-### Why Pub/Sub?
-
-| Alternative | Problem |
-|-------------|---------|
-| Point-to-point | O(n²) connections |
-| Shared memory | Requires same machine |
-| Database | Too slow for real-time |
-| **Pub/Sub** | O(n) connections, fast, scalable |
-
----
-
-## Use Cases and Limitations
-
-### Good Use Cases
-
-1. **Multi-agent simulation visualization**
-   - Walkers "react" to each other's paths
-   - More realistic swarm behavior
-
-2. **Educational demonstrations**
-   - Show distributed systems concepts
-   - Demonstrate eventual consistency
-
-3. **Research experiments**
-   - Study emergent patterns with interaction
-   - Compare static vs dynamic outcomes
-
-### Limitations
-
-1. **Not WebR compatible**
-   - nanonext requires native sockets
-   - Browsers sandbox network access
-
-2. **Localhost only (current implementation)**
-   - Cross-machine requires network configuration
-   - Firewall considerations
-
-3. **Timing-dependent results**
-   - Results vary based on message delivery timing
-   - Not reproducible with same seed
-
-4. **~12% overhead**
-   - Acceptable for most use cases
-   - Consider static mode for pure performance
-
----
-
-## Future Phases
+## Implementation Status
 
 ### Phase 1: Broadcasting Infrastructure ✅ COMPLETE
 
@@ -380,37 +243,49 @@ bench::mark(
 - `update_grid_from_broadcasts()` - Pop and apply
 - `close_sockets()` - Cleanup
 
-### Phase 2: Worker Integration (Future)
+### Phase 2 & 3: ⚠️ DEPRECATED
 
-**Goal**: Integrate broadcasting into crew worker execution
+The `sync_mode` parameter exists in `run_simulation()` but is **DEPRECATED**:
 
 ```r
-# Worker-level integration
-run_async_dynamic <- function(...) {
-  controller <- crew::crew_controller_local(workers = workers)
-
-  # Each worker gets subscriber socket
-  controller$push(
-    command = {
-      sub <- init_subscriber_socket()
-      run_walker_with_broadcasting(walker, sub)
-    }
-  )
+if (sync_mode %in% c("dynamic", "mirai_dynamic")) {
+  logger::log_warn("sync_mode is DEPRECATED: nanonext sockets fail in crew/mirai subprocesses")
+  logger::log_warn("Use sync_mode='chunked' for better results (RECOMMENDED)")
 }
 ```
 
-### Phase 3: Simulation Integration (Future)
+**Why deprecated?** nanonext sockets cannot be passed to crew/mirai subprocess contexts. The socket handles become invalid in child processes.
 
-**Goal**: Add `sync_mode` parameter to `run_simulation()`
+**Recommended alternative**: Use `sync_mode = "chunked"` which processes walkers in batches with grid synchronization between batches.
 
-```r
-run_simulation(
-  grid_size = 100,
-  n_walkers = 50,
-  workers = 4,
-  sync_mode = "dynamic"  # or "static" (default)
-)
-```
+---
+
+## Use Cases and Limitations
+
+### Good Use Cases
+
+1. **Educational demonstrations** - Understand distributed systems concepts
+2. **Research experiments** - Study emergent patterns with interaction
+3. **Single-process testing** - Broadcasting works within same process
+
+### Limitations
+
+1. **Not WebR compatible** - nanonext requires native sockets
+2. **Socket inheritance broken** - Sockets fail in crew/mirai subprocesses
+3. **~12% overhead** - Network serialization cost
+4. **Timing-dependent** - Results vary based on message delivery timing
+
+### Pros and Cons of Full Implementation
+
+| Aspect | Pros | Cons |
+|--------|------|------|
+| Realism | Walkers "see" each other | Adds complexity |
+| Performance | O(N) messages (acceptable) | ~12% overhead |
+| Implementation | Clean pub/sub pattern | Socket inheritance broken |
+| Reproducibility | More realistic patterns | Non-deterministic results |
+| WebR | N/A | Not compatible |
+
+**Verdict**: For most use cases, `sync_mode = "chunked"` provides better results with simpler implementation. True dynamic broadcasting would require solving the socket inheritance problem in crew/mirai.
 
 ---
 
@@ -419,7 +294,6 @@ run_simulation(
 - **[Async Dashboard Approaches](Async-Dashboard-Approaches)** - High-level comparison
 - **[How Async Dashboard Uses Crew and Targets](How-Async-Dashboard-Uses-Crew-and-Targets)** - Crew patterns
 - **[nanonext package](https://shikokuchuo.net/nanonext/)** - Socket library documentation
-- **[NNG protocol](https://nng.nanomsg.org/)** - Underlying messaging protocol
 
 ---
 
@@ -427,5 +301,4 @@ run_simulation(
 
 - **Pub/Sub Pattern**: [Wikipedia](https://en.wikipedia.org/wiki/Publish%E2%80%93subscribe_pattern)
 - **Eventual Consistency**: [Wikipedia](https://en.wikipedia.org/wiki/Eventual_consistency)
-- **NNG Documentation**: [nanomsg.org](https://nng.nanomsg.org/)
 - **randomwalk source**: `R/broadcasting.R`, `R/walker_dynamic.R`

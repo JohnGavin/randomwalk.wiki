@@ -13,11 +13,12 @@
 1. [Overview](#overview)
 2. [Approach 1: Synchronous (workers=0)](#approach-1-synchronous-workers0)
 3. [Approach 2: Crew-Only Async (Static Snapshots)](#approach-2-crew-only-async-static-snapshots)
-4. [Approach 3: Chunked Mode (RECOMMENDED)](#approach-3-chunked-mode-recommended)
+4. [Approach 3: Chunked Mode (RECOMMENDED for native R)](#approach-3-chunked-mode-recommended-for-native-r)
 5. [Approach 4: Nanonext Broadcasting (DEPRECATED)](#approach-4-nanonext-broadcasting-deprecated)
-6. [Comparison Table](#comparison-table)
-7. [Choosing the Right Approach](#choosing-the-right-approach)
-8. [Examples](#examples)
+6. [Approach 5: Vectorized Batched (WebR Dashboard)](#approach-5-vectorized-batched-webr-dashboard)
+7. [Comparison Table](#comparison-table)
+8. [Choosing the Right Approach](#choosing-the-right-approach)
+9. [Examples](#examples)
 
 ---
 
@@ -27,9 +28,10 @@ The randomwalk package provides **multiple execution modes** for simulation:
 
 | Mode | `workers` | `sync_mode` | Grid Updates | Use Case |
 |------|-----------|-------------|--------------|----------|
-| **Synchronous** | 0 | n/a | After each walker | WebR/Shinylive, baseline |
+| **Vectorized Batched** | 0 (inline) | n/a | After each step | **WebR dashboard (RECOMMENDED)** |
+| **Synchronous** | 0 | n/a | After each walker | Native R baseline |
 | **Static Async** | 1+ | "static" | None during sim | Production, simplicity |
-| **Chunked** | 1+ | "chunked" | Between batches | **RECOMMENDED** |
+| **Chunked** | 1+ | "chunked" | Between batches | **Native R (RECOMMENDED)** |
 | **Dynamic** | 1+ | "dynamic" | ⚠️ DEPRECATED | N/A |
 
 ---
@@ -185,16 +187,69 @@ When it worked, the message count was:
 
 ---
 
+## Approach 5: Vectorized Batched (WebR Dashboard)
+
+> **Added April 2026.** This is the current architecture of the browser dashboard at `dashboard_comprehensive.qmd`.
+
+### How It Works
+
+The simulation is fully inlined in the Shinylive app — it does **not** call `run_simulation()` from the package. All walkers are stored as matrices and moved simultaneously using vectorized R operations.
+
+```
+R (Web Worker)                    JS (Main Thread)
+──────────────                    ────────────────
+Process batch (100 steps)
+  pos_mat[idx,] += DR[dirs]       (browser idle)
+  grid[cbind(r,c)] == 1L?
+  padded neighbor check
+  ↓
+sendCustomMessage("batch_done") → receives message
+  (Worker yields)                  setTimeout(50ms)
+                                   browser renders, handles clicks
+                                   ↓
+                                   setInputValue("next_batch") → observeEvent fires
+                                                                  Process next batch
+```
+
+### Key Design Decisions
+
+1. **Vectorized state**: `pos_mat` (N×2 matrix), `steps_vec`, `active_vec`, `reason_vec` — no per-walker list objects
+2. **Padded grid**: `(gs+2) × (gs+2)` matrix with zero border — eliminates all bounds checking in neighbor lookups
+3. **JS round-trip batching**: `invalidateLater()` does NOT yield the WebR Web Worker thread. Only `sendCustomMessage` → JS `setTimeout` → `setInputValue` forces a true browser yield.
+4. **Adaptive batch size**: `max(5, 200000 / n_active)` — large sims get fewer steps per batch
+5. **Inline fallbacks**: `initialize_grid()`, `generate_walker_positions()`, `plot_grid_enhanced()` are defined inside the app when the `randomwalk` package is unavailable
+
+### Performance
+
+| Grid | Walkers | Per-walker loop | Vectorized | Speedup |
+|------|---------|----------------|------------|---------|
+| 100×100 | 200 | ~53s | ~35s | ~1.5x |
+| 200×200 | 5000 | ~12 hours | ~minutes | ~10-50x |
+
+### Limitations
+
+- No walker path storage (trade-off for speed)
+- `proc.time()` doesn't advance in WASM (can't use time-based batching)
+- `downloadHandler` doesn't work in Shinylive (no filesystem)
+- Walker Paths tab removed (no paths in vectorized mode)
+
+### Code Location
+
+All vectorized simulation code is in `vignettes/articles/dashboard_comprehensive.qmd` inside the `{shinylive-r}` block — not in the `R/` package source.
+
+---
+
 ## Comparison Table
 
-| Aspect | Sync (workers=0) | Static | Chunked | Dynamic |
-|--------|------------------|--------|---------|---------|
-| **Status** | ✅ Active | ✅ Active | ✅ **RECOMMENDED** | ⚠️ DEPRECATED |
-| **WebR compatible** | ✅ Yes | ❌ No | ❌ No | ❌ No |
-| **Walker interaction** | Full | None | Between batches | N/A |
-| **Black pixels** | Baseline | Few | ~3x more | N/A |
-| **Overhead** | None | Minimal | Minimal | N/A |
-| **Dependencies** | None | crew | crew | crew + nanonext |
+| Aspect | Vectorized (WebR) | Sync (workers=0) | Static | Chunked | Dynamic |
+|--------|-------------------|------------------|--------|---------|---------|
+| **Status** | ✅ **WebR DEFAULT** | ✅ Active | ✅ Active | ✅ **Native R** | ⚠️ DEPRECATED |
+| **WebR compatible** | ✅ Yes | ✅ Yes | ❌ No | ❌ No | ❌ No |
+| **Walker interaction** | Full | Full | None | Between batches | N/A |
+| **Black pixels** | Baseline | Baseline | Few | ~3x more | N/A |
+| **Speed (WebR)** | 10-50x faster | Baseline | N/A | N/A | N/A |
+| **UI responsive** | ✅ Yes (JS round-trip) | ❌ Blocks | N/A | N/A | N/A |
+| **Dependencies** | None (inline) | randomwalk pkg | crew | crew | crew + nanonext |
 
 ---
 
@@ -205,27 +260,24 @@ When it worked, the message count was:
 ```
 Running in WebR/Shinylive?
 │
-├─ Yes → Use workers=0 (sync) - ONLY option
+├─ Yes → Vectorized batched engine (inline, no package dependency)
+│        JS round-trip for non-blocking UI
 │
 └─ No → Need parallel processing?
          │
-         ├─ No → Use workers=0 (sync)
+         ├─ No → run_simulation(workers = 0)
          │
-         └─ Yes → Do walkers need to see each other?
-                  │
-                  ├─ No → Use sync_mode="static"
-                  │
-                  └─ Yes → Use sync_mode="chunked" (RECOMMENDED)
+         └─ Yes → Use sync_mode="chunked" (RECOMMENDED)
 ```
 
 ### Quick Reference
 
 | Scenario | Recommended |
 |----------|-------------|
-| Browser dashboard (WebR/Shinylive) | `workers = 0` |
-| Production batch processing | `workers = 4, sync_mode = "static"` |
-| Interactive exploration | `workers = 4, sync_mode = "chunked"` |
-| Maximum walker interaction | `workers = 0` (sync sees all updates) |
+| Browser dashboard (WebR/Shinylive) | Vectorized inline engine (default in dashboard) |
+| Programmatic native R | `run_simulation(workers = 0)` |
+| Production batch processing | `run_simulation(workers = 4, sync_mode = "static")` |
+| Interactive native R exploration | `run_simulation(workers = 4, sync_mode = "chunked")` |
 
 ---
 

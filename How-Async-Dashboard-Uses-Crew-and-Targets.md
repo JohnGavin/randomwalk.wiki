@@ -3,8 +3,9 @@
 **Educational Deep Dive**: Understanding the crew/targets workflow pattern in the randomwalk async dashboard
 
 **Related Pages**:
-- [WebR Performance and Single-Thread Limitation](WebR-Performance-and-Single-Thread-Limitation) - Why workers behave differently in WebR vs native R
-- [Async Dashboard](https://johngavin.github.io/randomwalk/articles/dashboard_async/) - Live demo
+- [Async Dashboard Approaches](Async-Dashboard-Approaches) - All execution modes including vectorized WebR
+
+> **Note (April 2026):** The browser dashboard at `dashboard_comprehensive.qmd` no longer uses `run_simulation()` or crew. It uses a **vectorized inline engine** with JS round-trip batching for non-blocking UI. This page documents the crew patterns used by the **native R** execution modes (`workers > 0`). See [Approach 5: Vectorized Batched](Async-Dashboard-Approaches#approach-5-vectorized-batched-webr-dashboard) for the WebR architecture.
 
 ---
 
@@ -417,7 +418,9 @@ tar_target(
 
 ## Code Walkthrough
 
-Let's trace what happens when you click "Run Simulation" with `workers = 2`:
+> **Note:** The code walkthrough below describes the **native R** crew-based path (`workers > 0`). The browser dashboard uses a completely different architecture — see [Approach 5](Async-Dashboard-Approaches#approach-5-vectorized-batched-webr-dashboard).
+
+Let's trace what happens when you click "Run Simulation" with `workers = 2` in **native R**:
 
 ### Step 1: Dashboard Button Click
 
@@ -896,8 +899,8 @@ controller$terminate()
 
 ## See Also
 
-- **[WebR Performance and Single-Thread Limitation](WebR-Performance-and-Single-Thread-Limitation)** - Why crew behaves differently in WebR
-- **[Async Dashboard](https://johngavin.github.io/randomwalk/articles/dashboard_async/)** - Live demo
+- **[Async Dashboard Approaches](Async-Dashboard-Approaches)** - All execution modes
+- **[Live Dashboard](https://johngavin.github.io/randomwalk/articles/dashboard_comprehensive.html)** - Browser demo (vectorized engine)
 - **[crew documentation](https://wlandau.github.io/crew/)** - Official crew package docs
 - **[targets documentation](https://docs.ropensci.org/targets/)** - Official targets package docs
 
